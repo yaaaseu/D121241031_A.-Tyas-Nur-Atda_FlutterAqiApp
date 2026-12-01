@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../models/air_quality.dart';
+import '../models/search_history.dart';
 import '../services/aqi_api_service.dart';
+import '../services/history_repository.dart';
 import '../services/prefs_service.dart';
 import '../widgets/aqi_card.dart';
 import '../widgets/state_views.dart';
+import 'history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -17,6 +20,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _controller = TextEditingController();
   final AqiApiService _api = AqiApiService();
 
+  /// Future disimpan di state, BUKAN dibuat di dalam build(),
+  /// supaya setiap rebuild tidak memicu request baru ke server.
   Future<AirQuality>? _future;
 
   @override
@@ -54,17 +59,47 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  /// Kota hanya disimpan bila pengambilan datanya berhasil.
+  /// Satu alur: ambil data, simpan preferensi, catat riwayat.
+    /// Satu alur: ambil data, simpan preferensi, catat riwayat.
   Future<AirQuality> _loadAndPersist(String city) async {
     final result = await _api.fetchByCity(city);
+
     await PrefsService.saveLastCity(city);
+    await HistoryRepository.instance.add(
+      SearchHistory(
+        keyword: city,            // yang diketik pengguna
+        city: result.cityName,    // yang ditampilkan
+        aqi: result.aqi,
+        category: result.level.label,
+        searchedAt: DateTime.now(),
+      ),
+    );
+
     return result;
+  }
+
+  Future<void> _openHistory() async {
+    final selectedCity = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const HistoryScreen()),
+    );
+    if (selectedCity == null || !mounted) return;
+    _controller.text = selectedCity;
+    _search(selectedCity);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Cek Kualitas Udara')),
+      appBar: AppBar(
+        title: const Text('Cek Kualitas Udara'),
+        actions: [
+          IconButton(
+            tooltip: 'Riwayat pencarian',
+            onPressed: _openHistory,
+            icon: const Icon(Icons.history_rounded),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -74,7 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
               textInputAction: TextInputAction.search,
               onSubmitted: _search,
               decoration: InputDecoration(
-                hintText: 'Nama kota, misalnya: maros',
+                hintText: 'Nama kota, misalnya: makassar',
                 prefixIcon: const Icon(Icons.location_city_rounded),
                 suffixIcon: IconButton(
                   tooltip: 'Cari',
@@ -88,6 +123,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           Expanded(
+            // Inti dari kriteria Asynchronous UI:
+            // satu widget menangani tiga state sekaligus.
             child: FutureBuilder<AirQuality>(
               future: _future,
               builder: (context, snapshot) {
@@ -104,7 +141,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 }
                 if (snapshot.hasData) {
-                  return AqiCard(data: snapshot.data!);
+                  return RefreshIndicator(
+                    onRefresh: () async {
+                      _search(_controller.text);
+                      try {
+                        await _future;
+                      } catch (_) {
+                        // Error sudah ditampilkan oleh FutureBuilder.
+                      }
+                    },
+                    child: AqiCard(data: snapshot.data!),
+                  );
                 }
                 return const EmptyView();
               },
