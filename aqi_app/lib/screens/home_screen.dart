@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/air_quality.dart';
 import '../services/aqi_api_service.dart';
+import '../widgets/aqi_card.dart';
+import '../widgets/state_views.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -11,64 +13,83 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  final TextEditingController _controller = TextEditingController();
   final AqiApiService _api = AqiApiService();
 
-  /// Future disimpan di state, BUKAN dibuat di dalam build().
-  late Future<AirQuality> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = _api.fetchByCity('maros');
-  }
+  /// null berarti pengguna belum melakukan pencarian sama sekali.
+  Future<AirQuality>? _future;
 
   @override
   void dispose() {
+    _controller.dispose();
     _api.dispose();
     super.dispose();
+  }
+
+  void _search(String city) {
+    final keyword = city.trim();
+    if (keyword.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Masukkan nama kota terlebih dahulu.')),
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _future = _api.fetchByCity(keyword);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Cek Kualitas Udara')),
-      body: FutureBuilder<AirQuality>(
-        future: _future,
-        builder: (context, snapshot) {
-          // 1. State LOADING
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          // 2. State ERROR
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  snapshot.error.toString(),
-                  textAlign: TextAlign.center,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: TextField(
+              controller: _controller,
+              textInputAction: TextInputAction.search,
+              onSubmitted: _search,
+              decoration: InputDecoration(
+                hintText: 'Nama kota, misalnya: maros',
+                prefixIcon: const Icon(Icons.location_city_rounded),
+                suffixIcon: IconButton(
+                  tooltip: 'Cari',
+                  icon: const Icon(Icons.search_rounded),
+                  onPressed: () => _search(_controller.text),
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
-            );
-          }
-
-          // 3. State SUCCESS
-          final data = snapshot.data!;
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(data.cityName),
-                Text(
-                  '${data.aqi}',
-                  style: const TextStyle(fontSize: 64, fontWeight: FontWeight.bold),
-                ),
-                Text(data.level.label),
-              ],
             ),
-          );
-        },
+          ),
+          Expanded(
+            child: FutureBuilder<AirQuality>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (_future == null) {
+                  return const EmptyView();
+                }
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const LoadingView();
+                }
+                if (snapshot.hasError) {
+                  return ErrorView(
+                    message: snapshot.error.toString(),
+                    onRetry: () => _search(_controller.text),
+                  );
+                }
+                if (snapshot.hasData) {
+                  return AqiCard(data: snapshot.data!);
+                }
+                return const EmptyView();
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
