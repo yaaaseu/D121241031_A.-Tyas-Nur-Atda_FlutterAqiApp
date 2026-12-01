@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/air_quality.dart';
 import '../services/aqi_api_service.dart';
+import '../services/prefs_service.dart';
 import '../widgets/aqi_card.dart';
 import '../widgets/state_views.dart';
 
@@ -16,14 +17,27 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _controller = TextEditingController();
   final AqiApiService _api = AqiApiService();
 
-  /// null berarti pengguna belum melakukan pencarian sama sekali.
   Future<AirQuality>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreLastCity();
+  }
 
   @override
   void dispose() {
     _controller.dispose();
     _api.dispose();
     super.dispose();
+  }
+
+  /// Membaca kota terakhir dari SharedPreferences saat aplikasi dibuka.
+  Future<void> _restoreLastCity() async {
+    final lastCity = await PrefsService.getLastCity();
+    if (lastCity == null || !mounted) return;
+    _controller.text = lastCity;
+    _search(lastCity);
   }
 
   void _search(String city) {
@@ -36,8 +50,15 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     FocusScope.of(context).unfocus();
     setState(() {
-      _future = _api.fetchByCity(keyword);
+      _future = _loadAndPersist(keyword);
     });
+  }
+
+  /// Kota hanya disimpan bila pengambilan datanya berhasil.
+  Future<AirQuality> _loadAndPersist(String city) async {
+    final result = await _api.fetchByCity(city);
+    await PrefsService.saveLastCity(city);
+    return result;
   }
 
   @override
